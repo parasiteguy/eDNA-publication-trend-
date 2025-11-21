@@ -1,0 +1,80 @@
+import requests
+from collections import Counter
+import time
+
+
+QUERY = "eDNA"                 #replace eDNA with environmental DNA and run script second time to generate the second trendline
+FROM_YEAR = 2005               # start year for search/filter
+MAILTO = "your_email@domain.edu"  # Crossref likes a contact email in the header
+MAX_ROWS = 1000                # how many results per page (1000 is Crossref max)
+
+
+BASE_URL = "https://api.crossref.org/works"
+headers = {
+    "User-Agent": f"eDNA-trend-script (mailto:{MAILTO})"
+}
+
+params = {
+    "query.title": QUERY,
+    "filter": f"from-pub-date:{FROM_YEAR}-01-01",
+    "rows": MAX_ROWS,
+    "cursor": "*",        # start cursor
+    "cursor_max": 10000   # safety cap; adjust if needed
+}
+
+year_counts = Counter()
+total_records = 0
+page = 0
+
+print("Querying Crossref for works with 'eDNA' in the title...")
+print("This may take a little while if there are many records.\n")
+
+while True:
+    page += 1
+    print(f"Requesting page {page} with cursor {params['cursor']}")
+
+    r = requests.get(BASE_URL, params=params, headers=headers)
+    r.raise_for_status()
+    data = r.json()
+
+    items = data["message"]["items"]
+    if not items:
+        print("No more items returned; stopping.")
+        break
+
+    for item in items:
+        # Extract publication year
+        year = None
+
+        # Crossref can store year in different fields; try a few
+        for field in ("published-print", "published-online", "issued"):
+            if field in item and "date-parts" in item[field]:
+                try:
+                    year = item[field]["date-parts"][0][0]
+                    break
+                except Exception:
+                    continue
+
+        if isinstance(year, int):
+            year_counts[year] += 1
+            total_records += 1
+
+    print(f"Processed {len(items)} items this page. Total so far: {total_records}")
+
+    # Get next cursor; if none, we’re done
+    next_cursor = data["message"].get("next-cursor")
+    if not next_cursor or next_cursor == params["cursor"]:
+        print("No new cursor returned; finished.")
+        break
+
+    params["cursor"] = next_cursor
+
+    # Be polite to the API
+    time.sleep(1)
+
+print("\nFinished querying Crossref.")
+print(f"Total records with '{QUERY}' in title (with a year): {total_records}")
+print("\nCounts by year:\n")
+
+for year in sorted(year_counts):
+    print(f"{year}: {year_counts[year]}")
